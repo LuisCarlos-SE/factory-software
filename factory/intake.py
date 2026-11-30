@@ -1,6 +1,8 @@
+import argparse
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -32,9 +34,32 @@ em português. Se faltar uma decisão sobre o resultado, retorne needs-human e
 uma pergunta concreta em português. Não invente requisitos nem implemente o pedido."""
 
 
-def run_json(command, payload=None):
+def repository_slug(value):
+    if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", value)
+            or value.split("/")[1] in (".", "..")):
+        raise argparse.ArgumentTypeError("Informe o repositório GitHub no formato owner/repo.")
+    return value
+
+
+def job_directory(repo):
+    if repo.lower() == REPO.lower():
+        return JOBS
+    return JOBS / "repos" / repo.lower()
+
+
+def run_text(command, payload=None):
     result = subprocess.run(command, input=payload, text=True, stdout=subprocess.PIPE, check=True)
-    return json.loads(result.stdout)
+    return result.stdout
+
+
+def run_json(command, payload=None):
+    return json.loads(run_text(command, payload))
+
+
+def list_issues(repo):
+    output = run_text(["gh", "api", "--hostname", "github.com", "--paginate", "--jq", ".[]",
+                       f"repos/{repo}/issues?state=open&labels=factory&per_page=100"])
+    return [json.loads(line) for line in output.split("\n") if line]
 
 
 def ask_model(payload, prompt, schema):
@@ -131,67 +156,72 @@ def prepare_job(path, ticket):
     return job
 
 
-def update():
-    pages = run_json(["gh", "api", "--paginate", "--slurp",
-                      f"repos/{REPO}/issues?state=open&labels=factory&per_page=100"])
+def update(repo, jobs_dir):
     rows = []
     track_jobs = []
-    for page in pages:
-        for issue in page:
-            if "pull_request" in issue:
-                continue
-            number = int(issue["number"])
-            ticket = {"title": issue["title"], "body": issue["body"] or ""}
-            try:
-                job = prepare_job(JOBS / f"{number}.json", ticket)
-            except (OSError, ValueError, subprocess.CalledProcessError) as error:
-                raise ValueError(f"Não foi possível preparar a issue #{number}. {error}") from error
-            result = job["result"]
-            status = result["status"]
-            plan_link = ""
-            acceptance = ""
-            acceptance_message = ""
-            evidence = JOBS / f"{number}-aceite.json"
-            if job["state"] == "planned":
-                if evidence.is_file():
-                    last_check = json.loads(evidence.read_text())
-                    if last_check["ticket"] == ticket:
-                        acceptance_message = last_check["message"]
-                        acceptance = f'<p>Último teste de aceite: {escape(acceptance_message)}</p>'
-                filename = f"{number}-fase0.md"
-                save(JOBS / filename, f"# Issue {number} · Fase 0\n\n{result['detail']}\n\n{job['plan']}\n")
-                plan_link = f'<p><a href="{filename}">Abrir plano da Fase 0</a></p>'
-            rows.append(f'<article><a href="https://github.com/{REPO}/issues/{number}">'
-                        f'#{number} · {escape(ticket["title"])}</a>'
-                        f'<p class="{status}">{STATUSES[status]}</p>'
-                        f'<p>{escape(result["detail"])}</p>{plan_link}{acceptance}</article>')
-            track_jobs.append({"id": number, "title": ticket["title"], "status": status,
-                               "detail": result["detail"], "plan": job.get("plan", ""),
-                               "acceptance": acceptance_message})
+    for issue in list_issues(repo):
+        if "pull_request" in issue:
+            continue
+        number = int(issue["number"])
+        ticket = {"title": issue["title"], "body": issue["body"] or ""}
+        try:
+            job = prepare_job(jobs_dir / f"{number}.json", ticket)
+        except (OSError, ValueError, subprocess.CalledProcessError) as error:
+            raise ValueError(f"Não foi possível preparar a issue #{number}. {error}") from error
+        result = job["result"]
+        status = result["status"]
+        plan_link = ""
+        acceptance = ""
+        acceptance_message = ""
+        evidence = jobs_dir / f"{number}-aceite.json"
+        if job["state"] == "planned":
+            if repo.lower() == REPO.lower() and evidence.is_file():
+                last_check = json.loads(evidence.read_text())
+                if last_check["ticket"] == ticket:
+                    acceptance_message = last_check["message"]
+                    acceptance = f'<p>Último teste de aceite: {escape(acceptance_message)}</p>'
+            filename = f"{number}-fase0.md"
+            save(jobs_dir / filename, f"# Issue {number} · Fase 0\n\n{result['detail']}\n\n{job['plan']}\n")
+            plan_link = f'<p><a href="{filename}">Abrir plano da Fase 0</a></p>'
+        rows.append(f'<article><a href="https://github.com/{repo}/issues/{number}">'
+                    f'#{number} · {escape(ticket["title"])}</a>'
+                    f'<p class="{status}">{STATUSES[status]}</p>'
+                    f'<p>{escape(result["detail"])}</p>{plan_link}{acceptance}</article>')
+        track_jobs.append({"id": number, "title": ticket["title"], "status": status,
+                           "detail": result["detail"], "plan": job.get("plan", ""),
+                           "acceptance": acceptance_message})
     content = "\n".join(rows) or "<p>Nenhuma issue aberta com a etiqueta factory.</p>"
     template = (Path(__file__).parent / "painel.html").read_text()
-    template = template.replace("{{repo}}", escape(REPO))
-    save(JOBS / "index.html", template.replace("{{updated}}", datetime.now().strftime("%d/%m/%Y %H:%M"))
-                                    .replace("{{issues}}", content))
-    save_track(track_jobs)
+    template = template.replace("{{repo}}", escape(repo))
+    save(jobs_dir / "index.html", template.replace("{{updated}}", datetime.now().strftime("%d/%m/%Y %H:%M"))
+                                        .replace("{{issues}}", content))
+    save_track(repo, jobs_dir, track_jobs)
     ready_ids = ", ".join(str(job["id"]) for job in track_jobs if job["status"] == "ready")
     print(f"Issues prontas nesta execução: {ready_ids or 'nenhuma'}")
-    print(f"{len(rows)} issue(s). Painel: {(JOBS / 'index.html').as_uri()}")
-    print(f"Esteira: {(JOBS / 'esteira.html').as_uri()}")
+    print(f"{len(rows)} issue(s). Painel: {(jobs_dir / 'index.html').as_uri()}")
+    print(f"Esteira: {(jobs_dir / 'esteira.html').as_uri()}")
 
 
-def save_track(jobs):
+def save_track(repo, jobs_dir, jobs):
     template = (Path(__file__).resolve().parent.parent / "dashboard" / "esteira-template.html").read_text()
-    jobs = [{**job, "issueUrl": f"https://github.com/{REPO}/issues/{job['id']}"} for job in jobs]
+    jobs = [{**job, "issueUrl": f"https://github.com/{repo}/issues/{job['id']}"} for job in jobs]
     payload = json.dumps(jobs).replace("<", "\\u003c")
-    save(JOBS / "esteira.html", template.replace("/* FACTORY_DATA */ null", payload, 1))
+    save(jobs_dir / "esteira.html", template.replace("/* FACTORY_DATA */ null", payload, 1))
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Executa a triagem das issues rotuladas com factory.")
+    parser.add_argument("--repo", type=repository_slug, default=REPO, help="repositório GitHub no formato owner/repo")
+    repo = parser.parse_args().repo
+    jobs_dir = job_directory(repo)
+    try:
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        with (jobs_dir / ".lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            update(repo, jobs_dir)
+    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+        sys.exit(f"Falha na triagem: {error}")
 
 
 if __name__ == "__main__":
-    try:
-        JOBS.mkdir(exist_ok=True)
-        with (JOBS / ".lock").open("a") as lock:
-            fcntl.flock(lock, fcntl.LOCK_EX)
-            update()
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        sys.exit(f"Falha na triagem: {error}")
+    main()

@@ -6,6 +6,8 @@ Na raiz deste projeto, abra o Claude Code e execute `/factory run`. É preciso t
 
 Abra o painel local indicado ao fim do comando (`factory/jobs/index.html`). Ele lista as issues abertas com a etiqueta `factory`. Cada linha mostra o critério de aceite ou a pergunta que falta responder. Execute o comando novamente e recarregue o painel para atualizar a lista. Os resultados ficam no computador em `factory/jobs/`.
 
+Para triagem e planejamento em outro repositório GitHub, use `/factory intake <owner/repo>` ou `python3 factory/intake.py --repo <owner/repo>`. As issues, os planos e os painéis desse alvo ficam em `factory/jobs/repos/<owner>/<repo>/`, com o nome em minúsculas. Números iguais de issue em projetos diferentes têm registros próprios. O aceite de `/factory run`, `test` e `build` usa os testes da demonstração da Factory.
+
 Quando uma issue está pronta, clique em **Abrir plano da Fase 0**. O plano descreve a menor mudança, como verificar o resultado e como desfazer. A versão atual usa o texto da issue e o critério de aceite. Se você alterar o título ou a descrição, a próxima execução refaz a triagem e o plano.
 
 O `/factory run` também conduz as issues prontas com teste cadastrado. O Claude Code roda o teste antes de editar. Se o critério já estiver atendido, segue para a próxima issue. Se o teste falhar pelo motivo esperado, o Builder faz a mudança e roda o mesmo teste de novo. Use `/factory build <n>` para trabalhar em uma só issue.

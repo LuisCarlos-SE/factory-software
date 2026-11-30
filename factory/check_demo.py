@@ -103,7 +103,77 @@ def check_page_description():
         return "Aceite da issue #26 falhou: o cabeçalho precisa conter uma única descrição com o texto solicitado."
 
 
-ACCEPTANCE_CHECKS = {22: check_operation_note, 26: check_page_description}
+class MainLandmark(HTMLParser):
+    VOID_TAGS = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link",
+                 "meta", "param", "source", "track", "wbr"}
+
+    def __init__(self):
+        super().__init__()
+        self.main_count = 0
+        self.in_main = False
+        self.main_available = False
+        self.ancestors = []
+        self.footer_positions = set()
+        self.texts = set()
+        self.tag = None
+        self.parts = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        hidden = ("hidden" in attrs or "inert" in attrs
+                  or (attrs.get("aria-hidden") or "").lower() == "true")
+        available = not hidden and all(not blocked for _, blocked in self.ancestors)
+        if tag == "main":
+            self.main_count += 1
+            self.in_main = True
+            self.main_available = (available and attrs.get("role") in (None, "main")
+                                   and all(parent != "footer" for parent, _ in self.ancestors))
+        elif tag == "footer":
+            self.footer_positions.add(self.in_main)
+        elif self.in_main and available and (tag in ("h1", "h2", "p") or (
+                tag == "a" and attrs.get("href") == "factory/jobs/index.html")):
+            self.tag = tag
+            self.parts = []
+        if tag not in self.VOID_TAGS:
+            self.ancestors.append((tag, hidden or tag == "template"))
+
+    def handle_data(self, data):
+        if self.tag is not None and all(not blocked for _, blocked in self.ancestors):
+            self.parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == "main":
+            self.in_main = False
+            self.tag = None
+        elif tag == self.tag:
+            self.texts.add((tag, "".join(self.parts).strip()))
+            self.tag = None
+        for index in range(len(self.ancestors) - 1, -1, -1):
+            if self.ancestors[index][0] == tag:
+                del self.ancestors[index:]
+                break
+
+
+def check_main_landmark():
+    parser = MainLandmark()
+    parser.feed(PAGE.read_text(encoding="utf-8"))
+    parser.close()
+    if parser.main_count != 1 or parser.in_main:
+        return "Aceite falhou: a página precisa conter um único <main> completo."
+    if not parser.main_available:
+        return "Aceite falhou: <main> precisa estar disponível como região principal fora do rodapé."
+    if ("h1", "Olá, fábrica!") not in parser.texts or not any(
+            (tag, "A fábrica está funcionando.") in parser.texts for tag in ("h2", "p")):
+        return "Aceite falhou: o título e o subtítulo atuais precisam estar dentro de <main>."
+    if ("a", "Ver o painel") not in parser.texts or parser.footer_positions != {False}:
+        return "Aceite falhou: o link do painel precisa estar dentro de <main> e o rodapé fora."
+
+
+ACCEPTANCE_CHECKS = {
+    22: check_operation_note,
+    26: check_page_description,
+    50: check_main_landmark,
+}
 
 
 def main():

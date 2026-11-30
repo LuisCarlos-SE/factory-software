@@ -18,6 +18,8 @@ O `/factory build <n>` reutiliza uma PR aberta da issue ou abre uma em rascunho 
 
 `/factory prepare <n>` prepara a worktree da issue em `<nome-do-checkout>.factory-worktrees/issue-<n>`, ao lado do checkout principal. Reexecuções reutilizam o mesmo diretório se o HEAD estiver destacado no SHA da base e o Git não detectar alterações pendentes. Para retomar a Fase 0, execute `python3 factory/intake.py` dentro dessa worktree, onde ficam os registros ignorados de `factory/jobs/`. Se o caminho estiver ocupado por outro diretório, houver mudanças pendentes ou a base avançar, a preparação para e preserva o trabalho. O lock compartilhado serializa a preparação da worktree.
 
+`/factory run` e `/factory build` usam uma reserva por clone, compartilhada entre suas worktrees. A execução mantém a reserva entre chamadas de ferramentas e a libera ao terminar. Se a sessão for interrompida, use `python3 -I factory/build_claim.py --repo <checkout> status` para localizar o registro. Depois de confirmar que a execução anterior terminou, leia o `token` indicado pelo registro e execute o mesmo comando com `release <token>`. Cada clone possui seu próprio diretório comum do Git.
+
 ## A ideia em poucas palavras
 
 Alguém faz um pedido. A fábrica escolhe uma parte pequena, prepara essa parte, testa o trabalho e pede que outras pessoas confiram. Só depois a mudança entra no produto. Se surgir uma decisão que só uma pessoa pode tomar, a fábrica para e pede ajuda.

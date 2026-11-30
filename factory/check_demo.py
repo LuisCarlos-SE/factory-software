@@ -7,7 +7,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from intake import JOBS, save
+from intake import JOBS, REPO, repository_slug, save
 
 
 class Heading(HTMLParser):
@@ -109,7 +109,11 @@ ACCEPTANCE_CHECKS = {22: check_operation_note, 26: check_page_description}
 def main():
     parser = argparse.ArgumentParser(description="Executa o teste de aceite local de uma issue.")
     parser.add_argument("issue", type=int, nargs="?", default=1)
-    number = parser.parse_args().issue
+    parser.add_argument("--repo", type=repository_slug, default=REPO)
+    args = parser.parse_args()
+    if args.repo.lower() != REPO.lower():
+        sys.exit(f"Os testes da demonstração são específicos de {REPO}.")
+    number = args.issue
     check = ACCEPTANCE_CHECKS.get(number) or CHECKS.get(number)
     if check is None:
         sys.exit(f"A issue #{number} ainda não tem teste de aceite cadastrado.")
